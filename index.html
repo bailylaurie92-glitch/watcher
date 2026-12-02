@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: http://127.0.0.1:8765 http://localhost:8765; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'none'">
+<meta name="theme-color" content="#070b14">
+<meta name="description" content="N.E.G. Mission HUD: live world and sandbox status from public, keyless feeds. Every value shows its source and age. N.E.G. house scheme, not an official warning system.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<title>N.E.G. Mission HUD · Earth &amp; Sky Watch</title>
+</head>
+<body>
+<a class="skip" href="#board">Skip to threat board</a>
+
+<!-- ===== 0. HEADER ===== -->
+<header id="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="1.5"/><ellipse cx="16" cy="16" rx="13" ry="5" fill="none" stroke="currentColor" stroke-width="1"/><ellipse cx="16" cy="16" rx="5" ry="13" fill="none" stroke="currentColor" stroke-width="1"/><circle cx="16" cy="16" r="2" fill="currentColor"/></svg>
+    <div><h1>N.E.G. MISSION HUD</h1><span class="sub">Earth &amp; Sky Watch · view-only</span></div>
+  </div>
+
+  <button id="worldBox" class="hbox" type="button" title="How levels work">
+    <span id="worldBadge" class="hbadge"></span>
+    <span class="htxt"><span class="lbl">WORLD THREAT</span><span class="hval" id="worldVal">…</span><span class="hsub" id="worldWhy">waiting for feeds</span></span>
+  </button>
+
+  <button id="sandboxBox" class="hbox sbox" type="button" title="Open the sandbox panel">
+    <span id="sandboxBadge" class="hbadge"></span>
+    <span class="htxt"><span class="lbl">SANDBOX</span><span class="hval" id="sandboxVal">…</span><span class="hsub">separate scale · from the Watcher</span></span>
+  </button>
+
+  <div class="clocks" aria-label="Clocks">
+    <div class="clock"><span class="mono big" id="clkET">--:--:--</span><span class="lbl">EASTERN</span></div>
+    <div class="clock"><span class="mono" id="clkUTC">--:--:--</span><span class="lbl">UTC · poll rates in feed health</span></div>
+  </div>
+
+  <div class="actions">
+    <button id="btnRefresh" type="button" title="Refresh all feeds now (R)">⟳ <span class="hide-sm">Refresh</span></button>
+    <button id="btnExport" type="button" title="Export the event log as JSONL (E)">⤓ <span class="hide-sm">Export log</span></button>
+    <button id="btnLink" type="button" title="Copy a link to this exact view">⛓ <span class="hide-sm">Copy link</span></button>
+    <button id="btnSnapshot" type="button" title="Copy a text snapshot to paste to Atlas (S)">⎘ <span class="hide-sm">Snapshot</span></button>
+    <button id="btnInstall" type="button" hidden title="Install as an app">＋ <span class="hide-sm">Install</span></button>
+    <button id="btnAlert" type="button" aria-pressed="false" title="Sound + desktop notification for W3/W4 and S2/S3 (A)">🔔 <span class="hide-sm">Alerts off</span></button>
+    <button id="btnHelp" type="button" title="Keyboard shortcuts (?)">?</button>
+  </div>
+</header>
+<div class="disclaimer"><span>N.E.G. house scheme, not an official warning system. For emergencies follow local authorities and official alerts.</span> <button id="btnRules" type="button" class="linklike">How levels work</button></div>
+<div id="offline" class="offline" hidden>OFFLINE: the whole HUD is in the stale look. Nothing below is live until the connection returns.</div>
+
+<main id="layout">
+  <!-- ===== 1. THREAT BOARD ===== -->
+  <section class="card" id="board" aria-labelledby="boardH">
+    <h2 id="boardH">THREAT BOARD <small>one card per hazard, each from its own feed · overall = highest FRESH hazard · stale never counts</small></h2>
+    <div id="cards" class="cards"></div>
+  </section>
+
+  <!-- ===== 3. SANDBOX HEALTH ===== -->
+  <section class="card sandbox" id="sandbox" aria-labelledby="sbH">
+    <h2 id="sbH">SANDBOX HEALTH · Watcher <small id="sbSub">polls the Watcher's status.json · its own scale, never mixed with the world level</small></h2>
+    <div id="sbBody"></div>
+  </section>
+
+  <!-- ===== 2. LIVE FEED TILES ===== -->
+  <section class="card" id="tilesSec" aria-labelledby="tilesH">
+    <h2 id="tilesH">LIVE FEED TILES <small>every tile: value · source link · age (counts up) · age = time since last good fetch</small></h2>
+    <div id="tiles" class="tiles"></div>
+  </section>
+
+  <!-- ===== 4. FEED HEALTH ===== -->
+  <section class="card" id="healthSec" aria-labelledby="healthH">
+    <h2 id="healthH">FEED HEALTH <small>per source · stale = no good fetch in 3 × its poll interval (house rule)</small></h2>
+    <div id="healthStrip" class="strip"></div>
+  </section>
+
+  <!-- ===== 5. LEGEND ===== -->
+  <section class="card" id="legendSec" aria-labelledby="legH">
+    <h2 id="legH">LEGEND <small>colour is never the only cue</small></h2>
+    <div id="legend"></div>
+  </section>
+
+  <!-- ===== 6. EVENT LOG ===== -->
+  <section class="card wide" id="logSec" aria-labelledby="logH">
+    <h2 id="logH">EVENT LOG <small>world + sandbox + feed health, newest first · transitions and new items only · stored in this browser · export to audit</small></h2>
+    <div id="logBody"></div>
+  </section>
+
+  <!-- ===== CONTEXT (no level) ===== -->
+  <section class="card wide" id="ctxSec" aria-labelledby="ctxH">
+    <h2 id="ctxH">CONTEXT FEEDS <small>real public data shown for awareness; these do not set any level</small></h2>
+    <nav id="tabs" role="tablist" aria-label="Context panels"></nav>
+    <div id="panelHost" class="panelhost" role="tabpanel" tabindex="-1"></div>
+  </section>
+
+  <!-- ===== 7. MAP (below the fold) ===== -->
+  <section class="card wide" id="mapSec" aria-labelledby="mapH">
+    <h2 id="mapH">SITUATION MAP <small>USGS quakes and volcanoes, GDACS, NASA EONET, NWS alert areas · click a marker for details</small></h2>
+    <div id="mapWrap">
+      <div id="map" role="application" aria-label="World situation map" tabindex="-1"></div>
+      <div id="mapChips" class="chips" role="group" aria-label="Map layers"></div>
+      <div id="mapViews" class="mapviews">
+        <button type="button" data-view="world" title="World view (W)">World</button>
+        <button type="button" data-view="home" title="Bondsville / Palmer (H)">Home</button>
+      </div>
+      <div id="mapLegend" class="legend"></div>
+    </div>
+  </section>
+</main>
+
+<aside id="drawer" class="drawer" hidden aria-live="polite" aria-label="Details">
+  <div class="drawer-head"><strong id="drawerTitle"></strong><button id="drawerClose" type="button" aria-label="Close details">✕</button></div>
+  <div id="drawerBody"></div>
+</aside>
+<dialog id="dlg"><div class="dlg-head"><strong id="dlgTitle"></strong><button id="dlgClose" type="button" aria-label="Close">✕</button></div><div id="dlgBody"></div></dialog>
+<div id="toasts" aria-live="polite"></div>
+
+<footer>
+  <p><strong>Sources (free, no keys):</strong> USGS Earthquake &amp; Volcano Hazards · NOAA Space Weather Prediction Center · National Weather Service · NASA/JPL Sentry and CAD (via a scheduled snapshot) · NASA EONET · GDACS · WHO Disease Outbreak News · GDELT · Open-Meteo · OpenStreetMap/Leaflet.</p>
+  <p>N.E.G. house scheme, not an official warning system. For emergencies follow local authorities and official alerts. This page only displays public data and the sandbox status you run locally; it has no access to anything non-public. If a feed fails it says so and shows no live value instead of guessing. Times: America/New_York (ET) and UTC.</p>
+  <p class="links"><a href="crime/">Western MA Crime Watch</a> · <a href="https://www.weather.gov/box/" target="_blank" rel="noopener">NWS Boston/Norton</a> · <a href="https://www.tsunami.gov/" target="_blank" rel="noopener">tsunami.gov</a> · <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener">NHC</a></p>
+</footer>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

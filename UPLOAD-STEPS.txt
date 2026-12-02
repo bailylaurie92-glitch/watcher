@@ -1,0 +1,51 @@
+UPLOAD STEPS (GitHub website only) - do not upload this file itself
+====================================================================
+Goal: put the N.E.G. Mission HUD at  https://bailylaurie92-glitch.github.io/earth-sky-watch/
+
+Before you start: unzip earth-sky-watch-hud-upload.zip on your computer.
+
+STEP 1  Open the repo
+  https://github.com/bailylaurie92-glitch/earth-sky-watch   (it only has a LICENSE file right now)
+
+STEP 2  Upload the website files
+  Click  Add file  ->  Upload files.
+  Drag in these from the unzipped folder:
+     index.html   style.css   app.js   sw.js   manifest.webmanifest   README.md
+     and the folders:  icons   vendor   data   crime
+  (Skip the folders  tools  and  screenshots  - they are optional. Skip the  .github  folder - Step 3 does it.)
+  Type a message like "Add mission HUD" and click  Commit changes.
+  Check: the repo page now lists index.html, app.js, icons, vendor, data, crime ...
+
+STEP 3  Add the two hidden-folder files by hand (the web uploader often skips dot-folders)
+  a) Add file -> Create new file.
+     In the name box type exactly:   .github/workflows/neo-snapshot.yml
+     (typing each / makes a folder). Open that file from the unzip, copy ALL of it, paste it in. Commit changes.
+  b) Add file -> Create new file.
+     Name:   .github/scripts/make_neo.py
+     Paste the contents of that file from the unzip. Commit changes.
+
+STEP 4  Turn on the website
+  Settings -> Pages.  Under "Build and deployment":  Source = Deploy from a branch.
+  Branch = main, folder = / (root).  Click Save.
+  Wait about a minute, refresh that page: it shows the live address.
+
+STEP 5  Let the NEO job save its file
+  Settings -> Actions -> General -> scroll to "Workflow permissions"
+  -> choose "Read and write permissions" -> Save.
+
+STEP 6  Run the NEO job once
+  Actions tab -> "neo-snapshot" (left list) -> Run workflow -> Run workflow.
+  Wait for the green check. It then runs by itself every 3 hours.
+  (If you see no Actions tab, or it asks you to enable workflows, click the green "I understand" button.)
+
+STEP 7  Open the site
+  https://bailylaurie92-glitch.github.io/earth-sky-watch/
+  Sandbox panel will say WATCHER OFFLINE until the Watcher is running on your Mac.
+  Chrome asks once to allow access to your local network the first time: click Allow.
+  Safari may block it: use Chrome, or see README.md ("Sandbox panel").
+
+IF SOMETHING LOOKS WRONG
+  - NEO tiles say STALE or "no snapshot yet": do Step 5 and Step 6.
+  - Page is blank: Step 2 must include the folders vendor and icons; check app.js and style.css uploaded.
+  - Old version shows after an update: hard-refresh (Cmd+Shift+R) once; the app caches its shell.
+  - GitHub turns off scheduled jobs after 60 days of no repo activity: Actions -> enable the workflow again.

@@ -1,0 +1,50 @@
+{
+  "name": "N.E.G. Mission HUD",
+  "short_name": "N.E.G. HUD",
+  "description": "Live world and sandbox status from public, keyless feeds. Not an official warning system.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Event log",
+      "url": "./#/log"
+    },
+    {
+      "name": "Sandbox",
+      "url": "./#/sandbox"
+    },
+    {
+      "name": "Feed health",
+      "url": "./#/health"
+    }
+  ]
+}

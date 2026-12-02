@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<meta name="description" content="Baily's Western Mass Crime Watch: a view-only dashboard of public-safety alerts, missing children, FBI notices and reported-crime statistics for Berkshire, Franklin, Hampshire and Hampden counties, plus scanner and official source links.">
+<link rel="icon" href="data:,">
+<title>Baily's Western Mass Crime Watch</title>
+
+<!-- Leaflet (map library) from CDN, pinned version with integrity hashes -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<style>
+/* =====================================================================
+   THEME: dark "mission control". Colours are CSS variables so the
+   palette can be adjusted in one place.
+   ===================================================================== */
+:root{
+  --bg:#070b14; --panel:#0e1524; --panel2:#121b2e; --line:#1f2b44;
+  --text:#dfe7f5; --muted:#8a99b5; --accent:#6fd3ff; --accent2:#9be7c4;
+  --ok:#5fd38d; --warn:#f2c14e; --hot:#ff8a4c; --crit:#ff5a6a;
+  --radius:12px;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.45}
+body{
+  background:
+    radial-gradient(1200px 600px at 80% -10%, rgba(111,211,255,.07), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(155,231,196,.05), transparent 60%),
+    var(--bg);
+  min-height:100vh;
+}
+a{color:var(--accent);text-decoration:none}
+a:hover,a:focus{text-decoration:underline}
+
+/* ---------- Header ---------- */
+header{
+  position:sticky;top:0;z-index:1000;
+  display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;justify-content:space-between;
+  padding:.7rem 1rem;padding-top:calc(.7rem + env(safe-area-inset-top));
+  background:rgba(7,11,20,.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:.6rem;min-width:0}
+.brand .orb{width:26px;height:26px;border-radius:50%;flex:none;
+  background:radial-gradient(circle at 35% 35%, #bdf1ff 0, #3aa6d8 35%, #0d3550 70%, #06121d 100%);
+  box-shadow:0 0 14px rgba(111,211,255,.35)}
+.brand h1{margin:0;font-size:1.08rem;font-weight:600;letter-spacing:.02em;white-space:nowrap}
+.brand .sub{display:block;font-size:.72rem;color:var(--muted);font-weight:400;letter-spacing:.08em;text-transform:uppercase}
+.controls{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;font-size:.82rem;color:var(--muted)}
+.controls .stamp{font-family:var(--mono);color:var(--text)}
+button{
+  font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;padding:.42rem .8rem;cursor:pointer;
+}
+button:hover{border-color:var(--accent)}
+button:disabled{opacity:.55;cursor:progress}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:.35rem;vertical-align:middle}
+.dot.live{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot.busy{background:var(--warn)}
+
+/* ---------- Layout ---------- */
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:1rem;padding:1rem;max-width:1600px;margin:0 auto}
+#mapWrap{position:sticky;top:76px;align-self:start}
+#map{height:calc(100vh - 110px);min-height:420px;border-radius:var(--radius);border:1px solid var(--line);background:#0b1220}
+.panels{display:flex;flex-direction:column;gap:1rem;min-width:0}
+@media (max-width: 900px){
+  main{grid-template-columns:1fr;padding:.6rem;gap:.7rem}
+  #mapWrap{position:relative;top:0}
+  #map{height:58vh;min-height:300px}
+  .brand h1{font-size:1rem}
+  header{position:relative} /* don't eat phone screen height */
+}
+
+/* ---------- Panels ---------- */
+section.panel{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.panel > h2{
+  margin:0;padding:.65rem .9rem;font-size:.82rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
+  display:flex;align-items:center;justify-content:space-between;gap:.5rem;border-bottom:1px solid var(--line);color:var(--accent2)
+}
+.panel .body{padding:.7rem .9rem}
+.status{font-family:var(--mono);font-size:.68rem;letter-spacing:.04em;text-transform:none;font-weight:400;color:var(--muted);white-space:nowrap}
+.status.ok::before{content:"● ";color:var(--ok)}
+.status.err::before{content:"● ";color:var(--crit)}
+.status.link::before{content:"○ ";color:var(--muted)}
+.unavail{color:var(--warn);font-size:.88rem;padding:.3rem 0}
+.note{color:var(--muted);font-size:.8rem;margin:.35rem 0}
+ul.items{list-style:none;margin:0;padding:0}
+ul.items li{padding:.5rem 0;border-bottom:1px dashed var(--line);display:flex;gap:.7rem;align-items:flex-start}
+ul.items li:last-child{border-bottom:none}
+.badge{flex:none;min-width:3.1rem;text-align:center;font-family:var(--mono);font-weight:700;font-size:.88rem;border-radius:6px;padding:.18rem .35rem;color:#0a0f1a}
+.meta{min-width:0;flex:1}
+.meta .t{font-size:.9rem;overflow-wrap:anywhere}
+.meta .s{font-size:.76rem;color:var(--muted);font-family:var(--mono)}
+.meta a.src{font-size:.76rem}
+.tabs{display:flex;gap:.4rem;margin-bottom:.5rem;flex-wrap:wrap}
+.tabs button{padding:.28rem .6rem;font-size:.78rem}
+.tabs button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.kpi{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:.6rem}
+.kpi .box{flex:1 1 90px;background:rgba(255,255,255,.02);border:1px solid var(--line);border-radius:10px;padding:.45rem .6rem}
+.kpi .box .v{font-family:var(--mono);font-size:1.35rem;font-weight:700}
+.kpi .box .l{font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.kpbar{display:flex;gap:2px;align-items:flex-end;height:48px;margin:.3rem 0 .2rem}
+.kpbar span{flex:1;border-radius:2px 2px 0 0;min-height:2px}
+details{margin:.15rem 0}
+details summary{cursor:pointer;color:var(--muted);font-size:.78rem}
+details pre{white-space:pre-wrap;font-family:var(--mono);font-size:.72rem;color:var(--text);background:rgba(0,0,0,.25);padding:.5rem;border-radius:6px;max-height:260px;overflow:auto}
+.links{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.5rem}
+.links a{display:block;padding:.5rem .6rem;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.02)}
+.links a small{display:block;color:var(--muted);font-size:.72rem}
+.linkgroup h3{font-size:.74rem;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin:.7rem 0 .35rem}
+.linkgroup h3:first-child{margin-top:0}
+
+/* ---------- Footer ---------- */
+footer{max-width:1600px;margin:0 auto;padding:1rem 1rem calc(1.5rem + env(safe-area-inset-bottom));color:var(--muted);font-size:.78rem;border-top:1px solid var(--line)}
+footer p{margin:.3rem 0}
+
+/* ---------- Leaflet dark tweaks ---------- */
+.leaflet-container{font-family:var(--sans)}
+/* Darken the standard OSM tiles via CSS filter (no third-party dark tile service needed) */
+.leaflet-tile-pane{filter:invert(1) hue-rotate(185deg) brightness(.85) contrast(.9) saturate(.6)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.leaflet-popup-content{margin:.6rem .8rem;font-size:.85rem}
+.leaflet-control-layers,.leaflet-bar a{background:var(--panel2)!important;color:var(--text)!important;border-color:var(--line)!important}
+.leaflet-control-attribution{background:rgba(7,11,20,.75)!important;color:var(--muted)!important}
+.leaflet-control-attribution a{color:var(--accent)!important}
+.volc-icon{width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:14px solid var(--hot);filter:drop-shadow(0 0 3px rgba(0,0,0,.8))}
+.home-icon{width:14px;height:14px;border-radius:50%;background:var(--accent2);border:2px solid #06121d;box-shadow:0 0 0 3px rgba(155,231,196,.35),0 0 12px rgba(155,231,196,.6)}
+.legend{background:rgba(14,21,36,.9);border:1px solid var(--line);border-radius:8px;padding:.45rem .6rem;font-size:.72rem;color:var(--text);line-height:1.6}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:.3rem;vertical-align:middle}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+<style>
+/* ---------- Crime Watch additions (same palette) ---------- */
+.brand .orb{background:radial-gradient(circle at 35% 35%,#ffd0d6 0,#d8475a 35%,#3a1220 70%,#12060b 100%);box-shadow:0 0 14px rgba(255,90,106,.35)}
+#mapNote{font-size:.74rem;color:var(--muted);margin:.35rem .2rem 0;font-family:var(--mono)}
+.thumb{flex:none;width:44px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#0b1220}
+.kid-icon{width:12px;height:12px;border-radius:50%;background:var(--warn);border:2px solid #06121d;box-shadow:0 0 8px rgba(242,193,78,.7)}
+.badge.sm{min-width:2.4rem;font-size:.7rem}
+select,input[type=text]{font:inherit;font-size:.82rem;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:.35rem .5rem;max-width:100%}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.5rem}
+.bars{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;align-items:end;height:70px;margin:.3rem 0 .1rem}
+.bars span{border-radius:2px 2px 0 0;min-height:2px;position:relative}
+.bars span.na{background:repeating-linear-gradient(45deg,#1f2b44 0 3px,transparent 3px 6px)!important;height:100%!important;opacity:.5}
+.barlbl{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;font-size:.6rem;color:var(--muted);font-family:var(--mono);text-align:center}
+.warnbox{border:1px solid rgba(242,193,78,.35);background:rgba(242,193,78,.06);border-radius:8px;padding:.45rem .6rem;font-size:.8rem;color:var(--text);margin:.4rem 0}
+.callout{border:1px solid rgba(255,90,106,.45);background:rgba(255,90,106,.08);border-radius:10px;padding:.55rem .75rem;font-size:.86rem;margin:0}
+.callout strong{color:var(--crit)}
+.brand h1 .sub{white-space:normal}
+@media (max-width:900px){.brand h1{white-space:normal}}
+table.nf{width:100%;border-collapse:collapse;font-size:.78rem}
+table.nf td{border-bottom:1px dashed var(--line);padding:.35rem .3rem;vertical-align:top}
+table.nf td:first-child{width:42%;color:var(--text);overflow-wrap:anywhere}
+table.nf td:last-child{color:var(--muted)}
+</style></head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="orb" aria-hidden="true"></div>
+    <h1>Baily's Western Mass Crime Watch <span class="sub">Berkshire · Franklin · Hampshire · Hampden · view-only</span></h1>
+  </div>
+  <div class="controls">
+    <span><span id="liveDot" class="dot"></span>Last updated: <span id="lastUpdated" class="stamp">—</span></span>
+    <span>Next refresh: <span id="nextRefresh" class="stamp">—</span></span>
+    <button id="refreshBtn" type="button" aria-label="Refresh all live feeds now">↻ Refresh</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1. MAP -->
+  <div id="mapWrap">
+    <div id="map" role="region" aria-label="Map of the four western Massachusetts counties with home marker, missing-children town markers and public-safety alert areas"></div>
+    <div id="mapNote">Map layers loading…</div>
+  </div>
+
+  <!-- 2. PANELS -->
+  <div class="panels">
+
+    <p class="callout"><strong>Emergency? Call 911.</strong> This page only re-displays public data and links. It is not an official alert system and will miss most local incidents. No western-Mass police department publishes a browser-readable live incident feed, so there is no live "crime map" here.</p>
+
+    <!-- Public-safety alerts (LIVE: NWS / IPAWS relay) -->
+    <section class="panel" id="p-alerts">
+      <h2>Public-safety alerts (AMBER, police, civil) <span class="status" id="s-alerts">loading…</span></h2>
+      <div class="body" id="c-alerts"></div>
+    </section>
+
+    <!-- Missing children (LIVE: NCMEC) -->
+    <section class="panel" id="p-kids">
+      <h2>Missing children · 4 counties <span class="status" id="s-kids">loading…</span></h2>
+      <div class="body" id="c-kids"></div>
+    </section>
+
+    <!-- FBI Boston (LIVE: FBI Wanted API) -->
+    <section class="panel" id="p-fbi">
+      <h2>FBI Boston: wanted &amp; seeking info <span class="status" id="s-fbi">loading…</span></h2>
+      <div class="body" id="c-fbi"></div>
+    </section>
+
+    <!-- Monthly reported crime (LIVE on demand: FBI Crime Data Explorer) -->
+    <section class="panel" id="p-cde">
+      <h2>Reported crime by month (FBI) <span class="status" id="s-cde">loading…</span></h2>
+      <div class="body">
+        <div class="row">
+          <label for="cdeAgency" class="sr-only">Police agency</label>
+          <select id="cdeAgency"></select>
+          <button type="button" id="cdeLoad">Load</button>
+        </div>
+        <div id="c-cde"></div>
+        <details><summary>use your own free API key (optional)</summary>
+          <p class="note">The page uses the shared <code>DEMO_KEY</code>, which allows only a few requests per hour per network. A free key from <a href="https://api.data.gov/signup/" target="_blank" rel="noopener">api.data.gov/signup</a> removes that limit. It's stored only in this browser (localStorage).</p>
+          <div class="row"><input type="text" id="cdeKey" placeholder="api.data.gov key" autocomplete="off" spellcheck="false" size="28"><button type="button" id="cdeKeySave">Save</button></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Scanner (LINK-ONLY) -->
+    <section class="panel" id="p-scan">
+      <h2>Scanner audio <span class="status link">source links, not auto-fed</span></h2>
+      <div class="body">
+        <p class="note">Live audio is on Broadcastify; nothing here streams or auto-updates. Feeds can be offline. <strong>Springfield Police dispatch has been encrypted since 2016</strong>, and some other police and State Police talkgroups are also encrypted, so many of these feeds carry fire/EMS or regional dispatch only.</p>
+        <div class="linkgroup" id="c-scan"></div>
+      </div>
+    </section>
+
+    <!-- Official sources (LINK-ONLY) -->
+    <section class="panel" id="p-links">
+      <h2>Official sources <span class="status link">source links, not auto-fed</span></h2>
+      <div class="body">
+        <p class="note">DA press releases, police logs, the sex offender registry and traffic can't be read by a browser page from another site (no cross-site access, bot protection, or PDF-only), so <strong>nothing here is auto-updated</strong>. These are the official pages to check by hand.</p>
+        <div class="linkgroup" id="c-links"></div>
+      </div>
+    </section>
+
+    <!-- What was checked (LINK-ONLY, honesty) -->
+    <section class="panel" id="p-notfed">
+      <h2>Why isn't X live? <span class="status link">checked Oct 2026</span></h2>
+      <div class="body">
+        <p class="note">Sources tested for browser (cross-site) access and why they're links only:</p>
+        <table class="nf" id="c-notfed"></table>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <p><strong>Live data sources:</strong>
+    <a href="https://www.weather.gov/documentation/services-web-api" target="_blank" rel="noopener">National Weather Service API</a> (non-weather public-safety alerts),
+    <a href="https://www.missingkids.org/" target="_blank" rel="noopener">National Center for Missing &amp; Exploited Children</a>,
+    <a href="https://www.fbi.gov/wanted" target="_blank" rel="noopener">FBI Wanted API</a>,
+    <a href="https://cde.ucr.cjis.gov/" target="_blank" rel="noopener">FBI Crime Data Explorer</a> (via api.data.gov),
+    <a href="https://tigerweb.geo.census.gov/" target="_blank" rel="noopener">U.S. Census TIGERweb</a> (county outlines, town centres).
+    Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, via <a href="https://leafletjs.com/" target="_blank" rel="noopener">Leaflet</a>.</p>
+  <p>Alerts, missing children and FBI notices refresh every <span id="intervalLabel">5</span> minutes, or when you tap Refresh. FBI monthly crime counts are loaded on request (they change monthly and lag by months). All times are America/New_York (ET). Scanner and official-source panels are links only.</p>
+  <p><strong>This is not an official emergency or alerting system.</strong> In an emergency, call 911. It shows only what a handful of public feeds publish; most local incidents never appear here. Missing-children markers sit at the town centre, not an exact location. Follow your local police and official alerts (Wireless Emergency Alerts, MEMA, Mass State Police).</p>
+</footer>
+<script>
+/* =====================================================================
+   Baily's Western Mass Crime Watch: client-side only (GitHub Pages friendly).
+   Same structure as Baily's Earth & Sky Watch.
+   ---------------------------------------------------------------------
+     1. CONFIG      : feed URLs, refresh interval, home, counties, links
+     2. HELPERS     : time formatting (ET), escaping, fetch w/ timeout
+     3. MAP         : Leaflet setup, county outlines, town centres
+     4. FEEDS       : one async loader per live source; each renders its own
+                      panel and shows "feed unavailable" on error
+     5. LINK PANELS : static, curated, clearly not auto-fed
+     6. REFRESH LOOP: runs live loaders independently (Promise.allSettled)
+   Every live source here was verified to allow cross-origin browser reads.
+   ===================================================================== */
+"use strict";
+
+/* ---------------------------- 1. CONFIG ---------------------------- */
+const CONFIG = {
+  refreshMs: 5 * 60 * 1000,
+  fetchTimeoutMs: 20000,
+  tz: "America/New_York",
+  home: { name: "Bondsville / Palmer, MA", lat: 42.18, lon: -72.34 },
+  // County FIPS (MA = 25). SAME codes are "0" + state + county.
+  counties: { "003": "Berkshire", "011": "Franklin", "013": "Hampden", "015": "Hampshire" },
+  maxListItems: 12,
+  urls: {
+    countyShapes: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query?where=STATE%3D%2725%27%20AND%20COUNTY%20IN%20(%27003%27%2C%27011%27%2C%27013%27%2C%27015%27)&outFields=NAME,COUNTY&maxAllowableOffset=0.002&outSR=4326&geometryPrecision=4&f=geojson",
+    towns: "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/1/query?where=STATE%3D%2725%27%20AND%20COUNTY%20IN%20(%27003%27%2C%27011%27%2C%27013%27%2C%27015%27)&outFields=BASENAME,COUNTY,INTPTLAT,INTPTLON&returnGeometry=false&f=json",
+    // Non-weather public-safety events that NWS relays from IPAWS / state & local officials.
+    nwsEvents: ["Child Abduction Emergency","Blue Alert","Law Enforcement Warning","Civil Danger Warning","Civil Emergency Message","Shelter In Place Warning","Evacuation Immediate","Local Area Emergency","911 Telephone Outage","Hazardous Materials Warning"],
+    nwsActive: ev => `https://api.weather.gov/alerts/active?area=MA&event=${encodeURIComponent(ev.join(","))}`,
+    nwsRecent: (ev, startIso) => `https://api.weather.gov/alerts?area=MA&event=${encodeURIComponent(ev.join(","))}&start=${encodeURIComponent(startIso)}&limit=50`,
+    ncmec: page => `https://api.missingkids.org/missingkids/servlet/JSONDataServlet?action=publicSearch&searchLang=en_US&search=new&subjToSearch=child&missState=MA&goToPage=${page}`,
+    ncmecPoster: (org, cn) => `https://www.missingkids.org/poster/${encodeURIComponent(org)}/${encodeURIComponent(cn)}/1`,
+    ncmecImg: path => `https://api.missingkids.org${path}`,
+    fbiWanted: "https://api.fbi.gov/wanted/v1/list?field_offices=boston&pageSize=50",
+    cde: (ori, off, from, to, key) => `https://api.usa.gov/crime/fbi/cde/summarized/agency/${ori}/${off}?from=${from}&to=${to}&API_KEY=${encodeURIComponent(key)}`
+  }
+};
+
+/* Village / neighbourhood names that NCMEC sometimes uses instead of the town. */
+const PLACE_ALIASES = {
+  "INDIAN ORCHARD":"SPRINGFIELD","SIXTEEN ACRES":"SPRINGFIELD","FOREST PARK":"SPRINGFIELD",
+  "BONDSVILLE":"PALMER","THORNDIKE":"PALMER","THREE RIVERS":"PALMER","DEPOT VILLAGE":"PALMER",
+  "FEEDING HILLS":"AGAWAM","FLORENCE":"NORTHAMPTON","LEEDS":"NORTHAMPTON","FLORENCE MA":"NORTHAMPTON",
+  "TURNERS FALLS":"MONTAGUE","MILLERS FALLS":"MONTAGUE","SHELBURNE FALLS":"SHELBURNE",
+  "HOUSATONIC":"GREAT BARRINGTON","NORTH AMHERST":"AMHERST","SOUTH DEERFIELD":"DEERFIELD",
+  "HOLYOKE MA":"HOLYOKE",
+  "MITTINEAGUE":"WEST SPRINGFIELD","WESTFIELD MA":"WESTFIELD","CHICOPEE FALLS":"CHICOPEE",
+  "WILLIMANSETT":"CHICOPEE","ALDENVILLE":"CHICOPEE","FAIRVIEW":"CHICOPEE"
+};
+
+/* Agencies offered in the FBI Crime Data Explorer panel (ORIs from the CDE agency list for MA). */
+const CDE_AGENCIES = [
+  ["Hampden", [["MA0071500","Palmer PD"],["MA0071800","Springfield PD"],["MA0071000","Holyoke PD"],["MA0070500","Chicopee PD"],["MA0072200","Westfield PD"],["MA0072100","West Springfield PD"],["MA0071200","Ludlow PD"],["MA0070100","Agawam PD"],["MA0071300","Monson PD"],["MA0072300","Wilbraham PD"],["MA0070600","East Longmeadow PD"],["MA0071100","Longmeadow PD"],["MA0071700","Southwick PD"],["MA0070300","Brimfield PD"],["MA307SP00","State Police: Hampden County"]]],
+  ["Hampshire", [["MA0080200","Belchertown PD"],["MA0081700","Ware PD"],["MA0081200","Northampton PD"],["MA0080500","Easthampton PD"],["MA0080100","Amherst PD"],["MA0081500","South Hadley PD"],["MA0080800","Hadley PD"],["MA0080700","Granby PD"],["MA0082200","UMass Amherst PD"],["MA308SP00","State Police: Hampshire County"]]],
+  ["Franklin", [["MA0061000","Greenfield PD"],["MA0061600","Montague PD"],["MA0061900","Orange PD"],["MA0060700","Deerfield PD"],["MA306SP00","State Police: Franklin County"]]],
+  ["Berkshire", [["MA0022200","Pittsfield PD"],["MA0021900","North Adams PD"],["MA0020900","Great Barrington PD"],["MA0020100","Adams PD"],["MA0023100","Williamstown PD"],["MA0021300","Lee PD"],["MA0021400","Lenox PD"],["MA0020600","Dalton PD"],["MA302SP00","State Police: Berkshire County"]]]
+];
+
+/* Broadcastify county pages and feeds (verified on broadcastify.com, Oct 2026). */
+const SCANNER = [
+  { group: "Region-wide", links: [
+    ["MSP Troop B dispatch", "https://www.broadcastify.com/listen/feed/32037", "Mass State Police, western MA; some talkgroups encrypted"],
+    ["Rail: CSX / NEC / PanAm, Western MA", "https://www.broadcastify.com/listen/feed/30677", "Railroad radio"]
+  ]},
+  { group: "Hampden County", links: [
+    ["All Hampden County feeds", "https://www.broadcastify.com/listen/ctid/1219", "Broadcastify county page"],
+    ["Palmer Fire, Police and EMS", "https://www.broadcastify.com/listen/feed/13375", "Home town"],
+    ["Wilbraham Public Safety", "https://www.broadcastify.com/listen/feed/44798", ""],
+    ["Westcomm Regional: Police", "https://www.broadcastify.com/listen/feed/46495", "Regional dispatch"],
+    ["Westcomm Regional: Fire", "https://www.broadcastify.com/listen/feed/44675", ""],
+    ["Springfield Fire Dept", "https://www.broadcastify.com/listen/feed/47008", "Springfield Police itself is encrypted"],
+    ["Chicopee Fire/EMS", "https://www.broadcastify.com/listen/feed/46496", ""],
+    ["Hampden County Fire Departments", "https://www.broadcastify.com/listen/feed/7543", ""],
+    ["Holland Police and Fire", "https://www.broadcastify.com/listen/feed/25223", ""],
+    ["Agawam Fire and EMS", "https://www.broadcastify.com/listen/feed/7006", ""]
+  ]},
+  { group: "Hampshire County", links: [
+    ["All Hampshire County feeds", "https://www.broadcastify.com/listen/ctid/1220", "Broadcastify county page"],
+    ["Ware Public Safety", "https://www.broadcastify.com/listen/feed/33017", "Next door to Palmer"],
+    ["Amherst Police Dispatch", "https://www.broadcastify.com/listen/feed/46843", ""],
+    ["Northampton Fire", "https://www.broadcastify.com/listen/feed/14324", ""],
+    ["South Hadley Fire", "https://www.broadcastify.com/listen/feed/46393", ""]
+  ]},
+  { group: "Franklin County", links: [
+    ["All Franklin County feeds", "https://www.broadcastify.com/listen/ctid/1218", "Broadcastify county page"],
+    ["Franklin County Police, Fire and EMS Dispatch", "https://www.broadcastify.com/listen/feed/32172", ""],
+    ["Greenfield Police & Fire Dispatch", "https://www.broadcastify.com/listen/feed/34510", ""],
+    ["Franklin County Fire and EMS", "https://www.broadcastify.com/listen/feed/14693", ""]
+  ]},
+  { group: "Berkshire County", links: [
+    ["All Berkshire County feeds", "https://www.broadcastify.com/listen/ctid/1214", "Broadcastify county page"],
+    ["Pittsfield Public Safety", "https://www.broadcastify.com/listen/feed/47774", ""],
+    ["Berkshire County Fire, Police, EMS: Central-Northern", "https://www.broadcastify.com/listen/feed/9581", ""],
+    ["North Adams Police / Fire, Adams, Williamstown", "https://www.broadcastify.com/listen/feed/28227", ""],
+    ["Southern Berkshire Police, Fire and EMS", "https://www.broadcastify.com/listen/feed/11573", ""]
+  ]}
+];
+
+/* Official source links. */
+const LINKS = [
+  { group: "District Attorneys", links: [
+    ["Hampden DA: news", "https://hampdenda.com/category/news/", "Hampden County (incl. Palmer)"],
+    ["Northwestern DA: news", "https://northwesternda.org/m/newsflash", "Hampshire & Franklin counties + Athol"],
+    ["Berkshire DA: press releases", "https://berkshiredistrictattorney.com/category/press-releases/", "Berkshire County"]
+  ]},
+  { group: "Police: news, logs & maps", links: [
+    ["Palmer Police", "https://www.townofpalmer.com/police", "Non-emergency 413-283-8792"],
+    ["Springfield PD: news", "https://www.springfield-ma.gov/police/news", "Press releases"],
+    ["Springfield crime map (CityProtect)", "https://cityprotect.com/agency/SpringfieldMa", "Incident map by address"],
+    ["Holyoke PD: daily arrest log", "https://www.holyokepd.org/daily-arrest-log-holyoke-ma.html", "Weekly/monthly PDFs"],
+    ["Holyoke PD: news", "https://www.holyokepd.org/news-holyoke-police-department.html", ""],
+    ["Chicopee PD: daily log 2026", "https://www.chicopeema.gov/1056/Daily-Log-2026", "Also arrest logs on chicopeema.gov"],
+    ["Westfield PD", "https://westfieldpolice.org/", "News & records"],
+    ["Northampton PD: daily logs 2026", "https://www.northamptonpd.com/other-resources/daily-logs-2026.html", "Plus an open-data portal"],
+    ["Amherst PD: arrest & call log", "https://www.amherstma.gov/826/Arrest-and-Call-Log", "Weekly"],
+    ["Greenfield PD", "https://greenfield-ma.gov/departments/police/index.php", ""],
+    ["Pittsfield PD: press log", "https://www.pittsfieldma.gov/796/Press-Log", "Daily press log PDFs"],
+    ["North Adams PD", "https://www.northadams-ma.gov/government/departments_offices/public_safety/police_department/index.php", ""]
+  ]},
+  { group: "Statewide & federal", links: [
+    ["MA Sex Offender Registry (SORB)", "https://sorb.chs.state.ma.us/sorbpublic/home.action", "Level 2 & 3 public search"],
+    ["Missing persons (Mass.gov)", "https://www.mass.gov/info-details/missing-persons", "MSP Missing Persons Unit"],
+    ["NCMEC missing-child search", "https://www.missingkids.org/gethelpnow/search", "Full posters"],
+    ["NamUs", "https://namus.nij.ojp.gov/", "National missing & unidentified persons"],
+    ["AMBER Alerts (Mass.gov)", "https://www.mass.gov/info-details/amber-alerts", "How MA AMBER alerts work"],
+    ["Massachusetts State Police", "https://www.mass.gov/orgs/massachusetts-state-police", "News & contacts"],
+    ["U.S. Attorney, District of MA", "https://www.justice.gov/usao-ma/pr", "Federal cases (Springfield office)"],
+    ["FBI Boston Field Office", "https://www.fbi.gov/contact-us/field-offices/boston", "Tips: tips.fbi.gov"]
+  ]},
+  { group: "Traffic", links: [
+    ["Mass 511", "https://mass511.com/", "MassDOT incidents, closures & cameras (or dial 511)"],
+    ["MassDOT", "https://www.mass.gov/orgs/massachusetts-department-of-transportation", "Highway news & advisories"]
+  ]}
+];
+
+/* Sources tested and found not readable from a browser page on another site. */
+const NOT_FED = [
+  ["Springfield PD incidents (CityProtect)", "Its data API only allows requests from cityprotect.com, so other sites can't read it."],
+  ["springfield.data.socrata.com", "Despite the name, this is a Socrata demo portal with Raleigh, NC data from 2016, not Springfield, MA. Not used."],
+  ["ArcGIS \"Daily_Police_Incidents\"", "Turns up in searches for Springfield, but the data is Raleigh, NC. Not used."],
+  ["CrimeMapping · LexisNexis Community Crime Map · SpotCrime", "No cross-site access, an API key, or terms that forbid reuse."],
+  ["Hampden / Northwestern / Berkshire DA sites", "Bot-check page, CivicPlus pages, or a WordPress API that's switched off (401); RSS isn't readable cross-site."],
+  ["Police daily logs (Holyoke, Chicopee, Pittsfield, Northampton, Amherst)", "PDFs or CivicPlus pages with no cross-site access."],
+  ["Mass 511 / MassDOT traffic", "The developer API needs a personal key, and the site returns bot-check pages with no cross-site access."],
+  ["Mass.gov (State Police news) · justice.gov (U.S. Attorney)", "Bot protection, or no cross-site header on the press-release API."],
+  ["MA Sex Offender Registry", "Search form only, no public API. Link only."],
+  ["NamUs (missing adults)", "API not reachable cross-site."],
+  ["Broadcastify", "Audio plays in Broadcastify's own player. Feed status needs a licensed API key."]
+];
+
+/* ---------------------------- 2. HELPERS --------------------------- */
+const _fmt = new Intl.DateTimeFormat("en-US", { timeZone: CONFIG.tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+const _fmtDay = new Intl.DateTimeFormat("en-US", { timeZone: CONFIG.tz, month: "short", day: "numeric", year: "numeric" });
+function fmtET(d) { const x = d instanceof Date ? d : new Date(d); return isNaN(x) ? "time unknown" : _fmt.format(x) + " ET"; }
+function fmtDay(d) { const x = d instanceof Date ? d : new Date(d); return isNaN(x) ? "date unknown" : _fmtDay.format(x); }
+function ago(d) {
+  const ms = Date.now() - new Date(d).getTime(); if (!isFinite(ms)) return "";
+  const m = Math.round(ms / 60000); if (m < 1) return "just now"; if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60); if (h < 48) return `${h} h ago`; return `${Math.round(h / 24)} d ago`;
+}
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+function safeUrl(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : "#"; } catch { return "#"; } }
+function srcLink(u, label = "source ↗") { const s = safeUrl(u); return s === "#" ? "" : `<a class="src" href="${esc(s)}" target="_blank" rel="noopener">${esc(label)}</a>`; }
+function titleCase(s) { return String(s || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()); }
+
+/** fetch JSON with a timeout. No custom headers → simple CORS request, no preflight. */
+async function getJSON(url) {
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), CONFIG.fetchTimeoutMs);
+  try {
+    // No referrer: privacy, and api.fbi.gov's firewall rejects localhost referrers.
+    const res = await fetch(url, { signal: ctrl.signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (e) {
+    throw new Error(e.name === "AbortError" ? "timed out" : (e.message || "network error"));
+  } finally { clearTimeout(timer); }
+}
+function setStatus(id, ok, text) { const el = document.getElementById(id); if (!el) return; el.className = "status " + (ok ? "ok" : "err"); el.textContent = text; }
+function unavailable(containerId, statusId, err, sourceUrl) {
+  setStatus(statusId, false, "feed unavailable");
+  const c = document.getElementById(containerId);
+  if (c) c.innerHTML = `<div class="unavail">Feed unavailable (${esc(err && err.message || err)}). Nothing is shown rather than guessing.</div>` +
+    (sourceUrl ? `<p class="note">Check the source directly: ${srcLink(sourceUrl, new URL(sourceUrl).hostname + " ↗")}</p>` : "");
+}
+function linkGrid(groups) {
+  return groups.map(g => `<h3>${esc(g.group)}</h3><div class="links">` +
+    g.links.map(([n, u, d]) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener">${esc(n)}${d ? `<small>${esc(d)}</small>` : ""}</a>`).join("") + `</div>`).join("");
+}
+
+/* ---------------------------- 3. MAP ------------------------------- */
+let map = null; const layers = {};
+const mapState = { counties: "loading", towns: "loading" };
+let townIndex = null;      // BASENAME (upper) -> {lat, lon, county}
+let countyCentres = {};    // county name -> [lat, lon] (mean of its town centres)
+
+function mapNote() {
+  const el = document.getElementById("mapNote");
+  if (!map) { el.textContent = "Map unavailable (Leaflet didn't load). The panels still work."; return; }
+  const part = (k, label) => mapState[k] === "ok" ? `${label} ✓` : mapState[k] === "loading" ? `${label} …` : `${label} unavailable`;
+  el.textContent = `Layers: ${part("counties", "county outlines")} · ${part("towns", "town centres")} · home ✓. Missing-children markers sit at the town centre, not an exact spot.`;
+}
+
+function initMap() {
+  if (typeof L === "undefined") {
+    document.getElementById("map").innerHTML = '<div class="unavail" style="padding:1rem">Map library (Leaflet) could not load. The panels still work.</div>';
+    return;
+  }
+  map = L.map("map", { minZoom: 6 }).setView([42.38, -72.75], 9);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  layers.counties = L.layerGroup().addTo(map);
+  layers.alerts   = L.layerGroup().addTo(map);
+  layers.kids     = L.layerGroup().addTo(map);
+  layers.home     = L.layerGroup().addTo(map);
+  L.control.layers(null, {
+    "County outlines": layers.counties, "Public-safety alert areas": layers.alerts,
+    "Missing children (town centre)": layers.kids, "Home": layers.home
+  }, { collapsed: true }).addTo(map);
+  L.marker([CONFIG.home.lat, CONFIG.home.lon], {
+    icon: L.divIcon({ className: "", html: '<div class="home-icon"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), title: CONFIG.home.name
+  }).bindPopup(`<strong>${esc(CONFIG.home.name)}</strong><br>Home base`).addTo(layers.home);
+  const legend = L.control({ position: "bottomleft" });
+  legend.onAdd = () => { const d = L.DomUtil.create("div", "legend");
+    d.innerHTML = '<i style="background:#9be7c4"></i>home &nbsp; <i style="background:#f2c14e"></i>missing child (town)<br>' +
+      '<i style="background:transparent;border:2px solid #6fd3ff;border-radius:2px"></i>county &nbsp; <i style="background:#ff5a6a"></i>alert area';
+    return d; };
+  legend.addTo(map);
+}
+
+/* County outlines (Census TIGERweb). Static reference data: loaded once, retried on refresh if it failed. */
+async function loadCounties() {
+  if (mapState.counties === "ok") return;
+  if (!map) { mapState.counties = "err"; mapNote(); return; }
+  try {
+    const gj = await getJSON(CONFIG.urls.countyShapes);
+    if (!gj || !Array.isArray(gj.features) || !gj.features.length) throw new Error("no shapes");
+    layers.counties.clearLayers();
+    const g = L.geoJSON(gj, {
+      style: { color: "#6fd3ff", weight: 1.6, opacity: .8, fillColor: "#6fd3ff", fillOpacity: .03, interactive: false },
+      onEachFeature: (f, lyr) => lyr.bindTooltip(esc((f.properties || {}).NAME || ""), { sticky: true })
+    }).addTo(layers.counties);
+    map.fitBounds(g.getBounds(), { padding: [10, 10] });
+    mapState.counties = "ok";
+  } catch (e) { mapState.counties = "err"; console.warn("[crimewatch] county outlines unavailable:", e); }
+  mapNote();
+}
+
+/* Town internal points (Census TIGERweb), used to place NCMEC cases at town level. */
+async function loadTowns() {
+  if (townIndex) return townIndex;
+  try {
+    const j = await getJSON(CONFIG.urls.towns);
+    const idx = new Map(); const sums = {};
+    (j.features || []).forEach(f => {
+      const a = f.attributes || {}; const lat = parseFloat(a.INTPTLAT), lon = parseFloat(a.INTPTLON);
+      if (!a.BASENAME || !isFinite(lat) || !isFinite(lon)) return;
+      const county = CONFIG.counties[a.COUNTY];
+      idx.set(String(a.BASENAME).toUpperCase(), { lat, lon, county });
+      const s = sums[county] || (sums[county] = [0, 0, 0]); s[0] += lat; s[1] += lon; s[2]++;
+    });
+    if (!idx.size) throw new Error("no towns");
+    Object.entries(sums).forEach(([k, s]) => countyCentres[k] = [s[0] / s[2], s[1] / s[2]]);
+    townIndex = idx; mapState.towns = "ok";
+  } catch (e) { mapState.towns = "err"; console.warn("[crimewatch] town centres unavailable:", e); }
+  mapNote();
+  return townIndex;
+}
+
+/* ---------------------------- 4. FEEDS ----------------------------- */
+
+/* ---- 4a. Public-safety alerts (NWS API, non-weather event types) ---- */
+const SAME_LOCAL = Object.keys(CONFIG.counties).map(c => "025" + c);
+function isLocal(p) {
+  const same = (p.geocode && p.geocode.SAME) || [];
+  if (same.some(s => SAME_LOCAL.includes(String(s).slice(-6)))) return true;
+  return Object.values(CONFIG.counties).some(n => new RegExp(`\\b${n}\\b`, "i").test(p.areaDesc || ""));
+}
+const ALERT_COL = { "Child Abduction Emergency":"#ff5a6a","Blue Alert":"#6fd3ff","Law Enforcement Warning":"#ff8a4c","Civil Danger Warning":"#ff5a6a","Shelter In Place Warning":"#ff5a6a","Evacuation Immediate":"#ff5a6a" };
+function alertItems(feats) {
+  return `<ul class="items">` + feats.map(f => {
+    const p = f.properties || {}; const col = ALERT_COL[p.event] || "#f2c14e";
+    const short = p.event === "Child Abduction Emergency" ? "AMBER" : (p.event || "Alert").split(" ").map(w => w[0]).join("");
+    return `<li><span class="badge sm" style="background:${col}">${esc(short)}</span><div class="meta">
+      <div class="t">${esc(p.event)}${isLocal(p) ? " · <strong>your counties</strong>" : ""}</div>
+      <div class="s" style="font-family:var(--sans)">${esc(p.areaDesc || "")}</div>
+      <div class="s">Sent ${esc(fmtET(p.sent))} · ${esc(ago(p.sent))} · until ${esc(fmtET(p.ends || p.expires))}</div>
+      ${p.headline || p.description ? `<details><summary>details</summary><pre>${esc(p.headline || "")}\n\n${esc(p.description || "")}\n\n${esc(p.instruction || "")}</pre></details>` : ""}
+      ${srcLink(p["@id"] || f.id, "NWS ↗")}</div></li>`;
+  }).join("") + `</ul>`;
+}
+async function loadAlerts() {
+  const ev = CONFIG.urls.nwsEvents;
+  const since = new Date(Date.now() - 7 * 864e5).toISOString().replace(/\.\d+Z$/, "Z");
+  const [act, rec] = await Promise.allSettled([getJSON(CONFIG.urls.nwsActive(ev)), getJSON(CONFIG.urls.nwsRecent(ev, since))]);
+  if (act.status === "rejected" && rec.status === "rejected") {
+    if (layers.alerts) layers.alerts.clearLayers();
+    unavailable("c-alerts", "s-alerts", act.reason, "https://alerts.weather.gov/");
+    throw act.reason;
+  }
+  let html = "";
+  let active = [];
+  if (act.status === "fulfilled") {
+    active = (act.value.features || []);
+    const local = active.filter(f => isLocal(f.properties || {}));
+    html += `<div class="kpi"><div class="box"><div class="v" style="color:${local.length ? "var(--crit)" : "var(--ok)"}">${local.length}</div><div class="l">Active · your 4 counties</div></div>
+      <div class="box"><div class="v" style="color:${active.length ? "var(--warn)" : "var(--ok)"}">${active.length}</div><div class="l">Active · all of MA</div></div></div>`;
+    html += active.length ? alertItems(active) : `<p class="note">No active AMBER, Blue Alert, law-enforcement, civil-danger, shelter-in-place, evacuation, 911-outage or hazmat messages for Massachusetts right now.</p>`;
+  } else {
+    html += `<div class="unavail">Active-alert feed unavailable (${esc(act.reason.message)}).</div>`;
+  }
+  if (rec.status === "fulfilled") {
+    const ids = new Set(active.map(f => f.id));
+    const past = (rec.value.features || []).filter(f => !ids.has(f.id));
+    html += `<p class="note"><strong>Issued in MA, past 7 days (no longer active):</strong> ${past.length || "none"}</p>`;
+    if (past.length) html += alertItems(past.slice(0, 6));
+  }
+  if (layers.alerts) {
+    layers.alerts.clearLayers();
+    active.forEach(f => { if (!f.geometry) return; const p = f.properties || {};
+      L.geoJSON(f.geometry, { style: { color: ALERT_COL[p.event] || "#f2c14e", weight: 2, fillOpacity: .18 } })
+        .bindPopup(`<strong>${esc(p.event)}</strong><br>${esc(p.areaDesc)}<br>Until ${esc(fmtET(p.ends || p.expires))}`).addTo(layers.alerts); });
+  }
+  html += `<p class="note">These are the non-weather messages the National Weather Service relays for officials. Massachusetts sends most AMBER and police alerts by phone (Wireless Emergency Alerts) and broadcast, and not all of them reach this feed. An empty list doesn't mean nothing is happening. ${srcLink("https://www.mass.gov/info-details/amber-alerts", "MA AMBER Alerts ↗")}</p>`;
+  document.getElementById("c-alerts").innerHTML = html;
+  setStatus("s-alerts", true, (act.status === "rejected" || rec.status === "rejected") ? "live (partial)" : "live · NWS");
+}
+
+/* ---- 4b. Missing children (NCMEC public search, MA, filtered to 4 counties) ---- */
+const LOCAL_COUNTY_NAMES = Object.values(CONFIG.counties).map(n => n + " County");
+function parseNcmecDate(s) { const d = new Date(String(s || "").replace(/ 12:00:00 AM$/, "")); return d; } // "Oct 15, 2026 12:00:00 AM" (date only)
+async function loadKids() {
+  const first = await getJSON(CONFIG.urls.ncmec(1)).catch(e => { if (layers.kids) layers.kids.clearLayers(); unavailable("c-kids", "s-kids", e, "https://www.missingkids.org/gethelpnow/search"); throw e; });
+  const pages = Math.min(Number(first.totalPages) || 1, 10);
+  const rest = await Promise.allSettled(Array.from({ length: pages - 1 }, (_, i) => getJSON(CONFIG.urls.ncmec(i + 2))));
+  let persons = [...(first.persons || [])]; let missingPages = 0;
+  rest.forEach(r => r.status === "fulfilled" ? persons.push(...(r.value.persons || [])) : missingPages++);
+  const local = persons.filter(p => LOCAL_COUNTY_NAMES.includes(p.missingCounty))
+    .sort((a, b) => parseNcmecDate(b.missingDate) - parseNcmecDate(a.missingDate));
+  const towns = await loadTowns();
+
+  // Map markers at town centre (or county centre if the place name isn't a town).
+  if (layers.kids) {
+    layers.kids.clearLayers(); const stack = {};
+    local.forEach(p => {
+      let key = String(p.missingCity || "").toUpperCase().trim(); if (key in PLACE_ALIASES) key = PLACE_ALIASES[key];
+      let pt = towns && towns.get(key), approx = "town centre";
+      if (!pt) { const cc = countyCentres[String(p.missingCounty).replace(/ County$/, "")]; if (!cc) return; pt = { lat: cc[0], lon: cc[1] }; approx = "county centre (town not matched)"; }
+      const n = stack[key] = (stack[key] || 0) + 1; const ang = n * 2.4, r = n > 1 ? 0.006 * Math.sqrt(n) : 0;
+      L.marker([pt.lat + r * Math.sin(ang), pt.lon + r * Math.cos(ang) * 1.35], {
+        icon: L.divIcon({ className: "", html: '<div class="kid-icon"></div>', iconSize: [12, 12], iconAnchor: [6, 6] }),
+        title: `${p.firstName} ${p.lastName}`
+      }).bindPopup(`<strong>Missing: ${esc(titleCase(p.firstName))} ${esc(titleCase(p.lastName))}</strong> (age now ${esc(p.age)})<br>From ${esc(titleCase(p.missingCity))}, ${esc(p.missingCounty)}<br>Since ${esc(fmtDay(parseNcmecDate(p.missingDate)))}<br><small>Placed at ${esc(approx)}</small><br>${srcLink(CONFIG.urls.ncmecPoster(p.orgPrefix, p.caseNumber), "NCMEC poster ↗")}`)
+        .addTo(layers.kids);
+    });
+  }
+  const c = document.getElementById("c-kids");
+  let html = `<div class="kpi"><div class="box"><div class="v" style="color:${local.length ? "var(--warn)" : "var(--ok)"}">${local.length}</div><div class="l">Your 4 counties</div></div>
+    <div class="box"><div class="v">${esc(first.totalRecords ?? persons.length)}</div><div class="l">All of MA (NCMEC)</div></div></div>`;
+  if (!local.length) html += `<p class="note">NCMEC lists no open missing-child posters for Berkshire, Franklin, Hampshire or Hampden counties right now.</p>`;
+  else html += `<ul class="items">` + local.slice(0, CONFIG.maxListItems).map(p => {
+    const img = p.hasThumbnail && p.thumbnailUrl ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(safeUrl(CONFIG.urls.ncmecImg(p.thumbnailUrl)))}" onerror="this.remove()">` : "";
+    return `<li>${img}<div class="meta"><div class="t">${esc(titleCase(p.firstName))} ${esc(titleCase(p.lastName))} <span style="color:var(--muted);font-size:.8rem">(age now ${esc(p.age)})</span></div>
+      <div class="s">${esc(titleCase(p.missingCity))} · ${esc(p.missingCounty)} · missing since ${esc(fmtDay(parseNcmecDate(p.missingDate)))}</div>
+      ${srcLink(CONFIG.urls.ncmecPoster(p.orgPrefix, p.caseNumber), "NCMEC poster ↗")}</div></li>`;
+  }).join("") + `</ul>` + (local.length > CONFIG.maxListItems ? `<p class="note">${local.length - CONFIG.maxListItems} more on the map.</p>` : "");
+  html += `<p class="note">${missingPages ? `<span style="color:var(--warn)">${missingPages} result page(s) failed to load; list may be incomplete.</span> ` : ""}Children only, and only cases NCMEC has posted. If you have information, call 911 or NCMEC at 1-800-THE-LOST. ${srcLink("https://www.missingkids.org/gethelpnow/search", "NCMEC search ↗")}</p>`;
+  c.innerHTML = html;
+  setStatus("s-kids", true, missingPages ? "live (partial)" : "live · NCMEC");
+}
+
+/* ---- 4c. FBI Boston Field Office wanted / seeking info ---- */
+const FBI_CLASS = { missing: ["MISSING", "#f2c14e"], information: ["INFO", "#6fd3ff"], terrorist: ["TERROR", "#ff3b5c"], default: ["WANTED", "#ff8a4c"], ten: ["TOP 10", "#ff3b5c"] };
+async function loadFBI() {
+  let j; try { j = await getJSON(CONFIG.urls.fbiWanted); }
+  catch (e) { unavailable("c-fbi", "s-fbi", e, "https://www.fbi.gov/wanted"); throw e; }
+  const items = (j.items || []).slice().sort((a, b) => new Date(b.modified || b.publication) - new Date(a.modified || a.publication));
+  let html = `<p class="note">${esc(j.total ?? items.length)} active notices from the FBI Boston Field Office (covers MA, ME, NH and RI, so most aren't western-Mass cases). Sorted by most recently updated.</p>`;
+  html += `<ul class="items">` + items.slice(0, 8).map(i => {
+    const [lbl, col] = FBI_CLASS[i.poster_classification] || FBI_CLASS.default;
+    // No photo: fbi.gov images send Cross-Origin-Resource-Policy: same-origin, so other sites can't embed them.
+    const img = "";
+    const subj = (i.subjects || []).join(", ");
+    return `<li>${img}<div class="meta"><div class="t"><span class="badge sm" style="background:${col};display:inline-block;margin-right:.35rem">${esc(lbl)}</span>${esc(titleCase(i.title))}</div>
+      <div class="s">${esc(subj)}${i.reward_text ? " · reward offered" : ""}</div>
+      <div class="s">Updated ${esc(fmtET(i.modified))}</div>
+      ${i.description ? `<details><summary>details</summary><pre>${esc(String(i.description).replace(/<[^>]+>/g, ""))}\n\n${esc(String(i.caution || i.details || "").replace(/<[^>]+>/g, "").slice(0, 1200))}</pre></details>` : ""}
+      ${srcLink(i.url, "FBI poster ↗")}</div></li>`;
+  }).join("") + `</ul>`;
+  html += `<p class="note">Tips: <a href="https://tips.fbi.gov/" target="_blank" rel="noopener">tips.fbi.gov</a> or 1-800-CALL-FBI. ${srcLink("https://www.fbi.gov/wanted", "All FBI wanted ↗")}</p>`;
+  document.getElementById("c-fbi").innerHTML = html;
+  setStatus("s-fbi", true, "live · FBI");
+}
+
+/* ---- 4d. FBI Crime Data Explorer: monthly reported violent & property crime (on demand) ---- */
+const cdeCache = new Map();
+function cdeKey() { try { return localStorage.getItem("cdeKey") || "DEMO_KEY"; } catch { return "DEMO_KEY"; } }
+function mmYYYY(d) { return String(d.getMonth() + 1).padStart(2, "0") + "-" + d.getFullYear(); }
+function monthKeys() { const out = []; const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 15);
+  for (let i = 0; i < 16; i++) { out.push(mmYYYY(d)); d.setMonth(d.getMonth() + 1); } return out; }
+function cdeBars(series, keys, color) {
+  const vals = keys.map(k => series[k]); const max = Math.max(1, ...vals.filter(v => v != null));
+  return `<div class="bars">` + keys.map((k, i) => vals[i] == null
+      ? `<span class="na" title="${esc(k)}: not reported yet"></span>`
+      : `<span title="${esc(k)}: ${esc(vals[i])}" style="height:${Math.max(3, vals[i] / max * 100)}%;background:${color}"></span>`).join("") + `</div>` +
+    `<div class="barlbl">${keys.map(k => `<span>${esc(["J","F","M","A","M","J","J","A","S","O","N","D"][+k.slice(0, 2) - 1])}</span>`).join("")}</div>`;
+}
+async function loadCDE(ori) {
+  const sel = document.getElementById("cdeAgency"); ori = ori || sel.value;
+  const name = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : ori;
+  const c = document.getElementById("c-cde"); const btn = document.getElementById("cdeLoad");
+  const allKeys = monthKeys(); const from = allKeys[0], to = allKeys[allKeys.length - 1];
+  btn.disabled = true; setStatus("s-cde", true, "loading…"); document.getElementById("s-cde").className = "status";
+  try {
+    let data = cdeCache.get(ori);
+    if (!data) {
+      const key = cdeKey();
+      const [v, p] = await Promise.all([getJSON(CONFIG.urls.cde(ori, "V", from, to, key)), getJSON(CONFIG.urls.cde(ori, "P", from, to, key))]);
+      data = { v, p, at: Date.now() }; cdeCache.set(ori, data);
+    }
+    const pick = (j, suffix) => { const a = (j.offenses && j.offenses.actuals) || {}; const k = Object.keys(a).find(x => x.endsWith(suffix) && !/^Massachusetts|^United States/.test(x)); return k ? a[k] : {}; };
+    const vS = pick(data.v, "Offenses"), pS = pick(data.p, "Offenses");
+    // last 12 calendar months ending at the newest month that has any reported value
+    const reported = allKeys.filter(k => vS[k] != null || pS[k] != null);
+    if (!reported.length) throw new Error("no months reported for this agency in this window");
+    const lastIdx = allKeys.indexOf(reported[reported.length - 1]);
+    const keys = allKeys.slice(Math.max(0, lastIdx - 11), lastIdx + 1);
+    while (keys.length < 12 && allKeys.indexOf(keys[0]) > 0) keys.unshift(allKeys[allKeys.indexOf(keys[0]) - 1]);
+    const sum = s => keys.reduce((t, k) => t + (s[k] || 0), 0);
+    const gaps = keys.filter(k => vS[k] == null && pS[k] == null).length;
+    const refresh = data.v.cde_properties && data.v.cde_properties.last_refresh_date && data.v.cde_properties.last_refresh_date.UCR;
+    c.innerHTML = `<p class="note"><strong>${esc(name)}</strong>: offenses reported to the FBI, ${esc(keys[0])} to ${esc(keys[keys.length - 1])}${gaps ? ` (${gaps} month${gaps > 1 ? "s" : ""} not reported)` : ""}.</p>
+      <div class="kpi"><div class="box"><div class="v" style="color:var(--hot)">${sum(vS)}</div><div class="l">Violent offenses</div></div>
+      <div class="box"><div class="v" style="color:var(--accent)">${sum(pS)}</div><div class="l">Property offenses</div></div></div>
+      <p class="note" style="margin:.2rem 0 0">Violent (murder, rape, robbery, aggravated assault) per month</p>${cdeBars(vS, keys, "var(--hot)")}
+      <p class="note" style="margin:.4rem 0 0">Property (burglary, larceny, vehicle theft, arson) per month</p>${cdeBars(pS, keys, "var(--accent)")}
+      <p class="note">Monthly totals, not individual incidents. Agencies report months late; hatched bars aren't reported yet. FBI data refreshed ${esc(refresh || "?")}. Fetched ${esc(fmtET(data.at))}. ${srcLink("https://cde.ucr.cjis.gov/", "FBI Crime Data Explorer ↗")}</p>`;
+    setStatus("s-cde", true, "live · FBI CDE (on request)");
+  } catch (e) {
+    const rl = /HTTP 429/.test(e.message) ? " The shared DEMO_KEY hit its hourly limit; try later or add a free key below." : "";
+    c.innerHTML = `<div class="unavail">Crime statistics unavailable (${esc(e.message)}).${esc(rl)}</div><p class="note">Check the source directly: ${srcLink("https://cde.ucr.cjis.gov/", "cde.ucr.cjis.gov ↗")}</p>`;
+    setStatus("s-cde", false, "feed unavailable");
+  } finally { btn.disabled = false; }
+}
+function initCDE() {
+  const sel = document.getElementById("cdeAgency");
+  sel.innerHTML = CDE_AGENCIES.map(([county, list]) => `<optgroup label="${esc(county)} County">` +
+    list.map(([ori, n]) => `<option value="${esc(ori)}">${esc(n)}</option>`).join("") + `</optgroup>`).join("");
+  sel.value = "MA0071500"; // Palmer
+  document.getElementById("cdeLoad").addEventListener("click", () => loadCDE());
+  sel.addEventListener("change", () => loadCDE());
+  const k = document.getElementById("cdeKey"); try { const s = localStorage.getItem("cdeKey"); if (s) k.value = s; } catch {}
+  document.getElementById("cdeKeySave").addEventListener("click", () => {
+    try { k.value.trim() ? localStorage.setItem("cdeKey", k.value.trim()) : localStorage.removeItem("cdeKey"); } catch {}
+    cdeCache.clear(); loadCDE();
+  });
+  loadCDE(); // one load per page visit (2 requests), not on the 5-minute loop
+}
+
+/* ------------------------- 5. LINK PANELS -------------------------- */
+function renderLinks() {
+  document.getElementById("c-scan").innerHTML = linkGrid(SCANNER);
+  document.getElementById("c-links").innerHTML = linkGrid(LINKS);
+  document.getElementById("c-notfed").innerHTML = NOT_FED.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("");
+}
+
+/* ------------------------- 6. REFRESH LOOP ------------------------- */
+const FEEDS = [["alerts", loadAlerts], ["missing children", loadKids], ["fbi wanted", loadFBI]];
+let refreshing = false, nextAt = 0, lastOkAt = 0;
+async function refreshAll() {
+  if (refreshing) return; refreshing = true;
+  const btn = document.getElementById("refreshBtn"), dot = document.getElementById("liveDot");
+  btn.disabled = true; dot.className = "dot busy";
+  loadCounties(); loadTowns(); // reference layers: no-op once loaded
+  const results = await Promise.allSettled(FEEDS.map(([name, fn]) =>
+    Promise.resolve().then(fn).catch(err => { console.warn(`[crimewatch] ${name} failed:`, err); throw err; })));
+  const okCount = results.filter(r => r.status === "fulfilled").length;
+  if (okCount) lastOkAt = Date.now();
+  document.getElementById("lastUpdated").textContent =
+    lastOkAt ? fmtET(lastOkAt) + (okCount < FEEDS.length ? ` (${okCount}/${FEEDS.length} feeds)` : "") : "no feeds reachable";
+  dot.className = okCount ? "dot live" : "dot";
+  btn.disabled = false; refreshing = false; nextAt = Date.now() + CONFIG.refreshMs;
+}
+function tick() {
+  const left = nextAt - Date.now();
+  if (nextAt && left <= 0 && !document.hidden) { refreshAll(); return; }
+  const el = document.getElementById("nextRefresh");
+  if (!nextAt) { el.textContent = "—"; return; }
+  const s = Math.max(0, Math.round(left / 1000)); el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && nextAt && Date.now() >= nextAt) refreshAll(); });
+document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+document.getElementById("intervalLabel").textContent = String(CONFIG.refreshMs / 60000);
+
+/* Boot */
+initMap(); mapNote(); renderLinks(); initCDE(); refreshAll(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
